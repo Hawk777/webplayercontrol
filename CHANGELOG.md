@@ -1,3 +1,13 @@
+Changes in 1.0.4
+================
+
+Bug fixes
+---------
+
+The `Vary` HTTP header was previously missing in a few places where it should
+have been present. `Vary: accept` is now sent when serving static assets or any
+dynamic content that negotiates the response MIME type.
+
 Changes in 1.0.3
 ================
 

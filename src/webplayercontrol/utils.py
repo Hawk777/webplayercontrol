@@ -242,6 +242,9 @@ def response_content_type[Cls, **Args](
                     headers: list[tuple[bytes, bytes]] = list(event.get("headers", []))
                     if not any(k == b"content-type" for (k, _) in headers):
                         headers.append((b"content-type", content_type))
+                    vary_header = (b"vary", b"accept")
+                    if vary_header not in headers:
+                        headers.append(vary_header)
                     event = {**event, "headers": headers}
                 await send(event)
 

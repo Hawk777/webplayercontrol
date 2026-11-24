@@ -232,6 +232,7 @@ class AssetHandler:
             (b"content-length", str(len(asset.content)).encode("ASCII")),
             (b"cache-control", cache_control),
             (b"etag", asset.etag),
+            (b"vary", b"accept"),
         ]
 
         # Check if the client is doing a conditional request that should be skipped.
