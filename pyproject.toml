@@ -16,7 +16,7 @@ dev = [
 
 [project]
 name = "webplayercontrol"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
 	"dbus-fast >= 5.0.22",
 ]
