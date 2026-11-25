@@ -330,7 +330,7 @@ class _App:
     @discards_request
     async def _handle_command(
         self,
-        _scope: HTTPScope,
+        scope: HTTPScope,
         send: ASGISendCallable,
         *,
         player_id: str,
@@ -339,11 +339,18 @@ class _App:
         """
         Handle URLs that submit commands to players.
 
-        :param _scope: The scope.
+        :param scope: The scope.
         :param send: The event-send function.
         :param player_id: The unique bus name of the player.
         :param command: The command to invoke.
         """
+        sec_fetch_site = next(
+            (v for (k, v) in scope["headers"] if k == b"sec-fetch-site"),
+            None,
+        )
+        if sec_fetch_site != b"same-origin":
+            await send_error(send, 403, "Forbidden")
+            return
         try:
             await command(self._mpris, player_id)
         except NotFoundError:

@@ -8,6 +8,10 @@ The `Vary` HTTP header was previously missing in a few places where it should
 have been present. `Vary: accept` is now sent when serving static assets or any
 dynamic content that negotiates the response MIME type.
 
+URLs accepting `POST` requests now check the `Sec-Fetch-Site` header and
+require it to have the value `same-origin`. This prevents other sites from
+performing cross-origin `POST` requests to perform media control actions.
+
 Changes in 1.0.3
 ================
 
