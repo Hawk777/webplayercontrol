@@ -11,6 +11,7 @@ from os import environ
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .cache import IMMUTABLE
 from .utils import acceptable, allows_method, discards_request, send_error, unmodified
 
 if TYPE_CHECKING:
@@ -173,13 +174,7 @@ class AssetHandler:
             return None
         if (asset := self._assets.get(h)) is None:
             return None
-        return partial(
-            self._handle,
-            asset=asset,
-            cache_control=(
-                b"max-age=31536000, immutable, stale-while-revalidate=31536000"
-            ),
-        )
+        return partial(self._handle, asset=asset, cache_control=IMMUTABLE)
 
     def handler_for_name(
         self,

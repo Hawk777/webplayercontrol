@@ -1,3 +1,12 @@
+Changes in 1.0.5
+================
+
+Bug fixes
+---------
+
+The `Cache-Control` HTTP header was previously missing from most responses. It
+is now present in all responses with sensible values based on the specific URL.
+
 Changes in 1.0.4
 ================
 

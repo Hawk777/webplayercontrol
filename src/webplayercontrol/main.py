@@ -7,9 +7,11 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from .assets import AssetHandler
+from .cache import NO_STORE, STATIC, ZERO
 from .mpris import COMMANDS, AccessDeniedError, NotFoundError
 from .mpris import App as MPRISApp
 from .utils import (
+    add_headers,
     allows_method,
     discard_request,
     discards_request,
@@ -49,6 +51,24 @@ class _ClientDisconnectedError(Exception):
     """Raised internally in the status handler to handle a client disconnecting."""
 
     __slots__ = ()
+
+
+class _NotFound:
+    """Returned during URL resolution if the URL is not found."""
+
+    __slots__ = {
+        "cache_control": "The value to return in the cache-control header.",
+    }
+
+    cache_control: bytes
+
+    def __init__(self, cache_control: bytes) -> None:
+        """
+        Construct a new _NotFound.
+
+        :param cache_control: The value to return in the cache-control header.
+        """
+        self.cache_control = cache_control
 
 
 class _App:
@@ -162,6 +182,7 @@ class _App:
         del state["webplayercontrol"]
         await app.aclose()
 
+    @add_headers([(b"cache-control", STATIC)])
     @discards_request
     async def _redirect_add_slash(
         self,
@@ -184,6 +205,7 @@ class _App:
         )
         await send({"type": "http.response.body", "body": b""})
 
+    @add_headers([(b"cache-control", NO_STORE)])
     @allows_method("GET")
     @response_content_type(b"application/json")
     @discards_request
@@ -209,10 +231,7 @@ class _App:
         players.sort(key=lambda i: i[1])
         players = json.dumps(players)
         players = players.encode("UTF-8")
-        headers = [
-            (b"content-length", str(len(players)).encode("ASCII")),
-            (b"cache-control", b"no-store"),
-        ]
+        headers = [(b"content-length", str(len(players)).encode("ASCII"))]
         await send(
             {"type": "http.response.start", "status": 200, "headers": headers},
         )
@@ -282,6 +301,7 @@ class _App:
             if event["type"] == "http.disconnect":
                 raise _ClientDisconnectedError
 
+    @add_headers([(b"cache-control", NO_STORE)])
     @allows_method("GET")
     @response_content_type(b"text/event-stream")
     async def _handle_player_status(
@@ -326,6 +346,7 @@ class _App:
                     )
                     tg.create_task(self._handle_player_status_disconnect(receive))
 
+    @add_headers([(b"cache-control", NO_STORE)])
     @allows_method("POST")
     @discards_request
     async def _handle_command(
@@ -362,7 +383,7 @@ class _App:
         await send({"type": "http.response.start", "status": 204})
         await send({"type": "http.response.body", "body": b""})
 
-    def _resolve_players_url(self, path: str) -> HTTPApplication | None:
+    def _resolve_players_url(self, path: str) -> HTTPApplication | _NotFound:
         """
         Look up the handler for a URL starting with players/.
 
@@ -373,25 +394,25 @@ class _App:
             return self._handle_players_list
         parts = path.split("/", 1)
         if len(parts) != 2:  # noqa: PLR2004
-            return None
+            return _NotFound(STATIC)
         player_id, resource = parts
         if not self._mpris.has_player(player_id):
-            return None
+            return _NotFound(ZERO)
         match resource:
             case "":
-                return self._assets.handler_for_name("player.html", b"no-store")
+                return self._assets.handler_for_name("player.html", ZERO)
             case "status":
                 return partial(self._handle_player_status, player_id=player_id)
             case _:
                 if (command := COMMANDS.get(resource)) is None:
-                    return None
+                    return _NotFound(STATIC)
                 return partial(
                     self._handle_command,
                     player_id=player_id,
                     command=command,
                 )
 
-    def _resolve_url(self, scope: HTTPScope) -> HTTPApplication | None:
+    def _resolve_url(self, scope: HTTPScope) -> HTTPApplication | _NotFound:
         """
         Look up the handler that should handle a request based on its URL.
 
@@ -402,7 +423,7 @@ class _App:
         root_path = scope["root_path"]
         path = scope["path"]
         if not path.startswith(root_path):
-            return None
+            return _NotFound(STATIC)
         path = path[len(root_path) :]
 
         # If we are mounted at /foo, and that is the URL the user requested, redirect to
@@ -413,7 +434,7 @@ class _App:
         # If the path doesn’t start with /, we don’t know how to deal with it. If it
         # does, remove the leading slash.
         if not path.startswith("/"):
-            return None
+            return _NotFound(STATIC)
         path = path[1:]
 
         # Send content-addressable static assets.
@@ -422,10 +443,10 @@ class _App:
 
         # Handle other requests.
         if path == "":
-            return self._assets.handler_for_name("index.html", b"max-age=60")
+            return self._assets.handler_for_name("index.html", STATIC)
         if path.startswith("players/"):
             return self._resolve_players_url(path.removeprefix("players/"))
-        return None
+        return _NotFound(STATIC)
 
     async def run_http(
         self,
@@ -448,9 +469,14 @@ class _App:
 
         # Look up a handler.
         handler = self._resolve_url(scope)
-        if handler is None:
+        if isinstance(handler, _NotFound):
             await discard_request(receive)
-            await send_error(send, 404, "Not Found")
+            await send_error(
+                send,
+                404,
+                "Not Found",
+                [(b"cache-control", handler.cache_control)],
+            )
             return
 
         # Run the handler.
