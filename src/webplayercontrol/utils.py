@@ -28,6 +28,21 @@ type HTTPApplicationMethodExt[Cls, **Args] = Callable[
 ]
 """A type alias for an HTTP request handler method with extra parameters."""
 
+CONTENT_SECURITY_POLICY_COMMON = [
+    b"default-src 'none'",
+    b"base-uri 'none'",
+    b"form-action 'none'",
+    b"frame-ancestors 'none'",
+    b"require-trusted-types-for 'script'",
+    b"trusted-types 'none'",
+]
+"""
+The Content-Security-Policy directives to apply to all responses.
+
+This is a suitable set for non-HTML responses. HTML responses require additional
+directives which are generated in code.
+"""
+
 
 class _PreventBodyError(Exception):
     """
@@ -296,6 +311,71 @@ def response_content_type[Cls, **Args](
                     vary_header = (b"vary", b"accept")
                     if vary_header not in headers:
                         headers.append(vary_header)
+                    event = {**event, "headers": headers}
+                await send(event)
+
+            await app(obj, scope, receive, wrapped_send, *args, **kwargs)
+
+        return inner
+
+    return decorator
+
+
+# https://github.com/pylint-dev/pylint/issues/9884
+# pylint: disable-next=redefined-outer-name
+def security_headers[Cls, **Args](
+    *,
+    csp: bool,
+) -> Callable[
+    [HTTPApplicationMethodExt[Cls, Args]],
+    HTTPApplicationMethodExt[Cls, Args],
+]:
+    """
+    Decorate an HTTP request handler to add the standard security headers to responses.
+
+    All responses, whether successful or erroneous, and of any content type, are
+    altered.
+
+    :param csp: Whether to include the Content-Security-Policy header; this may be False
+        for endpoints that wish to further customize the policy.
+    """
+
+    def decorator(
+        app: HTTPApplicationMethodExt[Cls, Args],
+    ) -> HTTPApplicationMethodExt[Cls, Args]:
+        @wraps(app)
+        async def inner(
+            obj: Cls,
+            scope: HTTPScope,
+            receive: ASGIReceiveCallable,
+            send: ASGISendCallable,
+            *args: Args.args,
+            **kwargs: Args.kwargs,
+        ) -> None:
+            @wraps(send)
+            async def wrapped_send(event: ASGISendEvent) -> None:
+                if event["type"] == "http.response.start":
+                    headers: list[tuple[bytes, bytes]] = list(event.get("headers", []))
+                    if csp:
+                        headers.append(
+                            (
+                                b"content-security-policy",
+                                b"; ".join(CONTENT_SECURITY_POLICY_COMMON),
+                            )
+                        )
+                    headers.extend(
+                        [
+                            (b"cross-origin-embedder-policy", b"require-corp"),
+                            (b"cross-origin-opener-policy", b"noopener-allow-popups"),
+                            (b"cross-origin-resource-policy", b"same-origin"),
+                            (
+                                b"integrity-policy",
+                                b"blocked-destinations=(script style)",
+                            ),
+                            (b"referrer-policy", b"no-referrer"),
+                            (b"x-content-type-options", b"nosniff"),
+                        ]
+                    )
                     event = {**event, "headers": headers}
                 await send(event)
 

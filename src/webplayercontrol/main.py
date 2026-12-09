@@ -16,6 +16,7 @@ from .utils import (
     discard_request,
     discards_request,
     response_content_type,
+    security_headers,
     send_error,
 )
 
@@ -183,6 +184,7 @@ class _App:
         await app.aclose()
 
     @add_headers([(b"cache-control", STATIC)])
+    @security_headers(csp=True)
     @discards_request
     async def _redirect_add_slash(
         self,
@@ -206,6 +208,7 @@ class _App:
         await send({"type": "http.response.body", "body": b""})
 
     @add_headers([(b"cache-control", NO_STORE)])
+    @security_headers(csp=True)
     @allows_method("GET")
     @response_content_type(b"application/json")
     @discards_request
@@ -302,6 +305,7 @@ class _App:
                 raise _ClientDisconnectedError
 
     @add_headers([(b"cache-control", NO_STORE)])
+    @security_headers(csp=True)
     @allows_method("GET")
     @response_content_type(b"text/event-stream")
     async def _handle_player_status(
@@ -347,6 +351,7 @@ class _App:
                     tg.create_task(self._handle_player_status_disconnect(receive))
 
     @add_headers([(b"cache-control", NO_STORE)])
+    @security_headers(csp=True)
     @allows_method("POST")
     @discards_request
     async def _handle_command(

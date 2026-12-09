@@ -1,6 +1,18 @@
 Changes in 1.0.5
 ================
 
+Improvements
+------------
+
+Security is improved by the addition of the following HTTP response headers:
+* `Content-Security-Policy`
+* `Cross-Origin-Embedder-Policy`
+* `Cross-Origin-Opener-Policy`
+* `Cross-Origin-Resource-Policy`
+* `Integrity-Policy`
+* `Referrer-Policy`
+* `X-Content-Type-Options`
+
 Bug fixes
 ---------
 

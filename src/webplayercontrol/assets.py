@@ -12,7 +12,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .cache import IMMUTABLE
-from .utils import acceptable, allows_method, discards_request, send_error, unmodified
+from .utils import (
+    CONTENT_SECURITY_POLICY_COMMON,
+    acceptable,
+    allows_method,
+    discards_request,
+    security_headers,
+    send_error,
+    unmodified,
+)
 
 if TYPE_CHECKING:
     from asgi_types import (
@@ -67,11 +75,13 @@ class AssetHandler:
     __slots__ = {
         "_assets": "A mapping from hash value to _Asset object.",
         "_hashes": "A mapping from filename to hash value.",
+        "_html_csp": "The Content-Security-Policy directives to use for HTML files.",
         "_warned": "Whether the missing pathsend extension warning has been shown yet.",
     }
 
     _assets: dict[bytes, _Asset]
     _hashes: dict[str, bytes]
+    _html_csp: list[bytes]
     _warned: bool
 
     def __init__(self) -> None:
@@ -128,6 +138,24 @@ class AssetHandler:
                 dest.write_bytes(v.content)
                 v.extracted = dest
 
+        # Create the CSP header by starting with the common header and adding extra
+        # permission to load scripts, load stylesheets, open API connections. For
+        # scripts, we can use hashes to identify exactly which scripts are permitted,
+        # according to CSP3 specification §6.1.11. For stylesheets, even though
+        # subresource integrity is permitted on <link> elements, according to CSP3
+        # specification §6.1.14, hashes are *not* permitted for external stylesheets, so
+        # there, we just permit “self” and rely on SRI to catch any badness.
+        csp_scripts: list[bytes] = []
+        for k, v in self._assets.items():
+            if v.file_type.mime_type == b"text/javascript":
+                csp_scripts.append(k)
+        self._html_csp = [
+            *CONTENT_SECURITY_POLICY_COMMON,
+            b"connect-src 'self'",
+            b"script-src-elem " + b" ".join(self._csp_hash(i) for i in csp_scripts),
+            b"style-src-elem 'self'",
+        ]
+
     @staticmethod
     def _preprocess(name: str, content: bytes, hashes: dict[str, bytes]) -> bytes:
         """
@@ -155,6 +183,16 @@ class AssetHandler:
                     content[:pos] + encode(hashes[target_name]) + content[end_pos + 2 :]
                 )
         return content
+
+    @staticmethod
+    def _csp_hash(raw_hash: bytes) -> bytes:
+        """
+        Convert a raw SHA-256 hash value into a quoted CSP directive.
+
+        :param raw_hash: The raw hash value.
+        :return: The CSP directive, including single quotes.
+        """
+        return b"'sha256-" + b64encode(raw_hash) + b"'"
 
     def handler_for_hash(
         self,
@@ -195,6 +233,7 @@ class AssetHandler:
             cache_control=cache_control,
         )
 
+    @security_headers(csp=False)
     @allows_method("GET")
     @discards_request
     async def _handle(
@@ -222,7 +261,12 @@ class AssetHandler:
         content_type = asset.file_type.mime_type
         if content_type.startswith(b"text/"):
             content_type += b"; charset=utf-8"
+        if asset.file_type.mime_type == b"text/html":
+            csp = self._html_csp
+        else:
+            csp = CONTENT_SECURITY_POLICY_COMMON
         headers = [
+            (b"content-security-policy", b"; ".join(csp)),
             (b"content-type", content_type),
             (b"content-length", str(len(asset.content)).encode("ASCII")),
             (b"cache-control", cache_control),
